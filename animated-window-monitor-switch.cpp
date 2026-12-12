@@ -2,7 +2,7 @@
 // @id                animated-window-monitor-switch
 // @name              Animated window monitor switch
 // @description       Move the active window to the next monitor with a smooth animation using Alt+`
-// @version           1.0
+// @version           1.1
 // @author            Tal Koren
 // @include           explorer.exe
 // @compilerOptions   -lole32
@@ -20,6 +20,8 @@ next monitor, with a smooth animation.
 - Runs in `explorer.exe`, so one global hotkey handles everything.
 - Preserves the window's relative position between monitors.
 - Preserves the window size, clamped to the destination monitor's work area.
+  A window that already reaches past the work area on one edge, such as one
+  covering the taskbar, keeps reaching that monitor edge.
 - Maximized windows are moved to the next monitor and remain maximized.
 */
 // ==/WindhawkModReadme==
@@ -334,8 +336,11 @@ static int FindMonitorIndex(HMONITOR hMonitor)
     return -1;
 }
 
-static RECT GetTargetRectForMonitorSwitch(const RECT& sourceRect, const RECT& srcWork, const RECT& dstWork)
+static RECT GetTargetRectForMonitorSwitch(const RECT& sourceRect, const MonitorInfoEx& src, const MonitorInfoEx& dst)
 {
+    const RECT& srcWork = src.rcWork;
+    const RECT& dstWork = dst.rcWork;
+
     double srcWidth = static_cast<double>(srcWork.right - srcWork.left);
     double srcHeight = static_cast<double>(srcWork.bottom - srcWork.top);
 
@@ -361,7 +366,23 @@ static RECT GetTargetRectForMonitorSwitch(const RECT& sourceRect, const RECT& sr
     target.right = target.left + width;
     target.bottom = target.top + height;
 
-    return ClampRectToWorkArea(target, dstWork);
+    // An edge that already reached past the work area (over a taskbar) may reach the monitor edge
+    // on the destination too, keeping any overhang such as an invisible resize border.
+    RECT allowed = dstWork;
+    if (sourceRect.left < srcWork.left) {
+        allowed.left = dst.rcMonitor.left - std::max(0L, src.rcMonitor.left - sourceRect.left);
+    }
+    if (sourceRect.top < srcWork.top) {
+        allowed.top = dst.rcMonitor.top - std::max(0L, src.rcMonitor.top - sourceRect.top);
+    }
+    if (sourceRect.right > srcWork.right) {
+        allowed.right = dst.rcMonitor.right + std::max(0L, sourceRect.right - src.rcMonitor.right);
+    }
+    if (sourceRect.bottom > srcWork.bottom) {
+        allowed.bottom = dst.rcMonitor.bottom + std::max(0L, sourceRect.bottom - src.rcMonitor.bottom);
+    }
+
+    return ClampRectToWorkArea(target, allowed);
 }
 
 static void MoveForegroundWindowToNextMonitor()
@@ -406,7 +427,7 @@ static void MoveForegroundWindowToNextMonitor()
         }
 
         RECT normalRect = wp.rcNormalPosition;
-        RECT targetNormalRect = GetTargetRectForMonitorSwitch(normalRect, srcMon.rcWork, dstMon.rcWork);
+        RECT targetNormalRect = GetTargetRectForMonitorSwitch(normalRect, srcMon, dstMon);
 
         ShowWindow(hwnd, SW_RESTORE);
         AnimateWindowToRect(hwnd, normalRect, targetNormalRect, kAnimationDurationMs);
@@ -422,7 +443,7 @@ static void MoveForegroundWindowToNextMonitor()
         return;
     }
 
-    RECT targetRect = GetTargetRectForMonitorSwitch(windowRect, srcMon.rcWork, dstMon.rcWork);
+    RECT targetRect = GetTargetRectForMonitorSwitch(windowRect, srcMon, dstMon);
     AnimateWindowToRect(hwnd, windowRect, targetRect, kAnimationDurationMs);
 }
 
